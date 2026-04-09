@@ -142,7 +142,7 @@ class AgenteJugadorOthello:
     usando Minimax con poda Alpha-Beta y caché por búsqueda.
     """
 
-    def __init__(self, depth=4):
+    def __init__(self, depth=6):
         self.depth = depth
         self._cache = {}
 

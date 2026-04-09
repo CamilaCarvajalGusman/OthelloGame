@@ -41,7 +41,7 @@ class TableroOthello(Entorno):
         movida = agente.get_acciones()
         self.juegoActual = agente.getResultado(self.juegoActual, movida)
         
-        nombre_jugador = "Negro (1)" if isinstance(agente, HumanoOthello) else "IA (2)"
+        nombre_jugador = "Negro (1)" if isinstance(agente, HumanoOthello) else "IA (2)" # type: ignore
         print(f"\n--- Jugador {nombre_jugador} elige {movida} ---")
         self.mostrar_tablero(self.juegoActual.tablero)
         

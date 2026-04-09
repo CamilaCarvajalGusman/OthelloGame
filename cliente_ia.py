@@ -280,7 +280,7 @@ class ClienteIA(ClienteBase):
         print(f"🤖 IA conectada | color={self.player_color} | profundidad={self.depth}")
         try:
             while self.connected:
-                time.sleep(0.1)   # el hilo receptor maneja todo
+                time.sleep(0.5)   # el hilo receptor maneja todo
         except KeyboardInterrupt:
             pass
         finally:

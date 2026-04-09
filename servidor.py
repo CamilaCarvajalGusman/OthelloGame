@@ -305,7 +305,10 @@ class GameServer:
                 response = {'type': 'move_response', 'success': success, 'message': msg}
                 self.send_to_client(client_socket, response)
                 if success:
+                    black_count = int(np.sum(self.board == 1))
+                    white_count = int(np.sum(self.board == 2))
                     print("✅ Movimiento exitoso, actualizando juego...")
+                    print(f"   ⬛ Negro: {black_count} fichas  |  ⬜ Blanco: {white_count} fichas")
                     update_msg = {'type': 'game_update', 'game_state': self.get_game_state()}
                     self.broadcast_to_all(update_msg)
 

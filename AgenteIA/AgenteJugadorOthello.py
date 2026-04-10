@@ -7,6 +7,8 @@
 import time
 import numpy as np
 
+import AgenteJugador
+
 # =========================================================
 #  CONSTANTES
 # =========================================================
@@ -136,7 +138,7 @@ def compute_utility(board, color):
 #  MINIMAX CON PODA ALPHA-BETA + CACHÉ
 # =========================================================
 
-class AgenteJugadorOthello:
+class AgenteJugadorOthello(AgenteJugador):
     """
     Agente que decide el mejor movimiento en Othello
     usando Minimax con poda Alpha-Beta y caché por búsqueda.

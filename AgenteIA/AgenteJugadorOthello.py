@@ -7,7 +7,7 @@
 import time
 import numpy as np
 
-import AgenteJugador
+from AgenteIA.AgenteJugador import AgenteJugador
 
 # =========================================================
 #  CONSTANTES

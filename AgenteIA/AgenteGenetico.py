@@ -26,7 +26,7 @@ import copy
 import numpy as np
 from collections import namedtuple
 
-from AgenteJugador import AgenteJugador, ElEstado
+from AgenteIA.AgenteJugador import AgenteJugador, ElEstado
 
 # ---------------------------------------------------------------------------
 # Constantes del tablero

@@ -133,6 +133,13 @@ def compute_utility(board, color):
     opp_tiles = int(np.sum(board == (3 - color)))
     return my_tiles - opp_tiles
 
+class _TiempoAgotado(Exception):
+    """
+    Se lanza desde dentro de _alphabeta cuando se supera el límite
+    de tiempo. Permite abortar la búsqueda en cualquier nivel de
+    recursión sin usar señales ni hilos adicionales.
+    """
+    pass
 
 # =========================================================
 #  MINIMAX CON PODA ALPHA-BETA + CACHÉ
@@ -144,34 +151,63 @@ class AgenteJugadorOthello(AgenteJugador):
     usando Minimax con poda Alpha-Beta y caché por búsqueda.
     """
 
-    def __init__(self, depth=6):
-        self.depth = depth
-        self._cache = {}
+    def __init__(self, depth=4, tiempo_limite=1.5):
+        self.depth         = depth        # profundidad fija para select_best_move
+        self.tiempo_limite = tiempo_limite # segundos para IDS
+        self._cache        = {}
+        self._deadline     = None         # tiempo límite absoluto (perf_counter)
+
+    # ----------------------------------------------------------
+    #  Utilidades internas
+    # ----------------------------------------------------------
 
     def _board_key(self, board):
         return board.tobytes()
 
-    def _alphabeta(self, board, color, maximizing_player, alpha, beta, depth, root_color):
+    def _ordenar_movidas(self, board, color, moves):
         """
-        Nodo genérico de alpha-beta.
-          - maximizing_player : True si este nivel maximiza, False si minimiza.
-          - root_color        : color del agente raíz (constante durante la búsqueda).
+        Move ordering: ordena las jugadas por su valor heurístico
+        inmediato (shallow evaluation) de mayor a menor.
+        Mejora la poda α-β porque los mejores movimientos se exploran
+        primero, lo que permite cortar más ramas.
+        Coste: una evaluación heurística por movimiento (O(moves)).
         """
+        def score_rapido(m):
+            nb = apply_move(board, color, m[0], m[1])
+            return compute_heuristic(nb, color)
+        return sorted(moves, key=score_rapido, reverse=True)
+
+    # ----------------------------------------------------------
+    #  Núcleo alpha-beta (compartido por ambos métodos)
+    # ----------------------------------------------------------
+
+    def _alphabeta(self, board, color, maximizing_player,
+                   alpha, beta, depth, root_color):
+        """
+        Alpha-beta con:
+          - caché de transposición
+          - comprobación de deadline (lanza _TiempoAgotado si se supera)
+          - move ordering en cada nodo interno
+        """
+        # ── Comprobar tiempo antes de cada nodo ──────────────
+        if self._deadline is not None:
+            if time.perf_counter() >= self._deadline:
+                raise _TiempoAgotado()
+
+        # ── Consultar caché ───────────────────────────────────
         key = (self._board_key(board), color, maximizing_player, depth)
         if key in self._cache:
             return self._cache[key]
 
         current_moves = get_valid_moves(board, color)
 
-        # Estado terminal o límite de profundidad
+        # ── Caso base ─────────────────────────────────────────
         if depth == 0 or not current_moves:
             if not current_moves:
                 opp_moves = get_valid_moves(board, 3 - color)
                 if not opp_moves:
-                    # Juego terminado: utilidad real
                     val = compute_utility(board, root_color)
                 else:
-                    # El jugador actual pasa turno
                     val = self._alphabeta(board, 3 - color,
                                          not maximizing_player,
                                          alpha, beta, depth - 1, root_color)
@@ -180,6 +216,10 @@ class AgenteJugadorOthello(AgenteJugador):
             self._cache[key] = val
             return val
 
+        # ── Move ordering ─────────────────────────────────────
+        current_moves = self._ordenar_movidas(board, color, current_moves)
+
+        # ── Recursión ─────────────────────────────────────────
         if maximizing_player:
             val = -float('inf')
             for r, c in current_moves:
@@ -189,7 +229,7 @@ class AgenteJugadorOthello(AgenteJugador):
                                                depth - 1, root_color))
                 alpha = max(alpha, val)
                 if beta <= alpha:
-                    break   # poda beta
+                    break
         else:
             val = float('inf')
             for r, c in current_moves:
@@ -199,22 +239,28 @@ class AgenteJugadorOthello(AgenteJugador):
                                                depth - 1, root_color))
                 beta = min(beta, val)
                 if beta <= alpha:
-                    break   # poda alpha
+                    break
 
         self._cache[key] = val
         return val
 
+    # ----------------------------------------------------------
+    #  Búsqueda a profundidad fija (interfaz original)
+    # ----------------------------------------------------------
+
     def select_best_move(self, board, color):
         """
-        Devuelve la mejor jugada (row, col) para `color`.
-        Limpia la caché antes de cada búsqueda.
+        Minimax α-β a profundidad fija self.depth.
+        Compatible con el código existente (cliente_ia, experimento, etc.)
         """
         self._cache.clear()
+        self._deadline = None  # sin límite de tiempo
 
         moves = get_valid_moves(board, color)
         if not moves:
             return None
 
+        moves      = self._ordenar_movidas(board, color, moves)
         best_move  = moves[0]
         best_score = -float('inf')
         alpha      = -float('inf')
@@ -231,3 +277,105 @@ class AgenteJugadorOthello(AgenteJugador):
             alpha = max(alpha, best_score)
 
         return best_move
+
+    # ----------------------------------------------------------
+    #  Búsqueda Iterativa en Profundidad (IDS) con tiempo límite
+    # ----------------------------------------------------------
+
+    def select_best_move_ids(self, board, color, tiempo_limite=None):
+        """
+        IDS: itera desde profundidad 1 hasta MAX_DEPTH, usando el
+        tiempo disponible para llegar tan profundo como sea posible.
+
+        Garantías:
+          - Siempre devuelve un movimiento válido (el de d=1 como mínimo).
+          - Nunca supera `tiempo_limite` segundos en total.
+          - El move ordering usa los resultados de d-1 para ordenar d,
+            lo que mejora la poda α-β progresivamente.
+
+        Parámetros
+        ----------
+        tiempo_limite : float, segundos totales disponibles.
+                        Si es None usa self.tiempo_limite.
+        """
+        MAX_DEPTH = 12   # techo para no iterar infinito en tableros simples
+        limite    = tiempo_limite if tiempo_limite is not None else self.tiempo_limite
+        inicio    = time.perf_counter()
+
+        moves = get_valid_moves(board, color)
+        if not moves:
+            return None
+
+        # Resultado seguro: movimiento de profundidad 1
+        # (se sobreescribirá con búsquedas más profundas)
+        mejor_movimiento  = moves[0]
+        mejor_score       = -float('inf')
+        profundidad_alcanzada = 0
+
+        # Orden inicial: heurística superficial
+        moves_ordenados = self._ordenar_movidas(board, color, moves)
+
+        for d in range(1, MAX_DEPTH + 1):
+
+            # ── Verificar si queda tiempo antes de empezar d ──
+            tiempo_usado = time.perf_counter() - inicio
+            if tiempo_usado >= limite:
+                break
+
+            # Asignar deadline para esta iteración.
+            # Damos el tiempo restante completo: si se agota a mitad,
+            # _TiempoAgotado abortará y conservamos el mejor de d-1.
+            self._deadline = inicio + limite
+            self._cache.clear()
+
+            candidato_movimiento = moves_ordenados[0]  # fallback si se interrumpe
+            candidato_score      = -float('inf')
+            alpha                = -float('inf')
+            beta                 =  float('inf')
+            busqueda_completa    = True
+
+            try:
+                for r, c in moves_ordenados:
+                    new_board = apply_move(board, color, r, c)
+                    score = self._alphabeta(new_board, 3 - color,
+                                            False, alpha, beta,
+                                            d - 1, color)
+                    if score > candidato_score:
+                        candidato_score      = score
+                        candidato_movimiento = (r, c)
+                    alpha = max(alpha, candidato_score)
+
+            except _TiempoAgotado:
+                # La búsqueda en profundidad d fue interrumpida.
+                # El resultado es PARCIAL → NO actualizar mejor_movimiento.
+                busqueda_completa = False
+                print(f"  ⏱ IDS: profundidad {d} interrumpida "
+                      f"(usados {time.perf_counter()-inicio:.2f}s). "
+                      f"Usando resultado de d={profundidad_alcanzada}.")
+                break
+
+            # Solo actualizar si la búsqueda se completó
+            if busqueda_completa:
+                mejor_movimiento       = candidato_movimiento
+                mejor_score            = candidato_score
+                profundidad_alcanzada  = d
+
+                # Reordenar para la siguiente iteración poniendo el
+                # mejor movimiento encontrado al frente (killer move)
+                moves_ordenados = sorted(
+                    moves_ordenados,
+                    key=lambda m: (0 if m == mejor_movimiento else 1)
+                )
+
+                print(f"  🔍 IDS d={d}: mejor={mejor_movimiento} "
+                      f"score={mejor_score:.1f} "
+                      f"({time.perf_counter()-inicio:.2f}s)")
+
+                # Si encontramos victoria segura, no hace falta seguir
+                if mejor_score >= 60:
+                    break
+
+        self._deadline = None  # limpiar para no afectar llamadas futuras
+        print(f"  ✅ IDS: profundidad alcanzada={profundidad_alcanzada}, "
+              f"movimiento={mejor_movimiento}")
+        return mejor_movimiento

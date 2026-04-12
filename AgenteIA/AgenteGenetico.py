@@ -537,14 +537,11 @@ class AlgoritmoGenetico:
     # Mutación gaussiana
     # ------------------------------------------------------------------
 
-    def _mutar(self, cromosoma):
-        """
-        Mutación gaussiana adaptativa:
-        cada gen tiene probabilidad `tasa_mutacion` de recibir ruido N(0, sigma).
-        El resultado se recorta a [-1, 1].
-        """
+    def _mutar(self, cromosoma, generacion, total_generaciones):
+        sigma = self.sigma_mutacion * (1 - generacion / total_generaciones)
+        sigma = max(sigma, 0.02)  # mínimo para no estancarse
         return [
-            max(-1.0, min(1.0, gen + random.gauss(0, self.sigma_mutacion)))
+            max(-1.0, min(1.0, gen + random.gauss(0, sigma)))
             if random.random() < self.tasa_mutacion else gen
             for gen in cromosoma
         ]
@@ -593,9 +590,9 @@ class AlgoritmoGenetico:
                 p1 = self.poblacion[self._seleccion_ruleta(fitnesses)]
                 p2 = self.poblacion[self._seleccion_ruleta(fitnesses)]
                 hijo1, hijo2 = self._crossover(p1, p2)
-                nueva_poblacion.append(self._mutar(hijo1))
+                nueva_poblacion.append(self._mutar(hijo1, generacion=gen, total_generaciones=self.generaciones))
                 if len(nueva_poblacion) < self.tam_poblacion:
-                    nueva_poblacion.append(self._mutar(hijo2))
+                    nueva_poblacion.append(self._mutar(hijo2, generacion=gen, total_generaciones=self.generaciones))
 
             self.poblacion = nueva_poblacion
 

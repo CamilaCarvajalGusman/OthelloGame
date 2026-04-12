@@ -1,286 +1,131 @@
 # cliente_ia.py
-# Agente IA para Othello con Minimax + Poda Alpha-Beta y heurística avanzada.
-# Se conecta al servidor igual que cliente_humano.py.
+# Cliente IA para Othello.
+# Soporta dos motores de decisión:
+#   1. Minimax + Poda Alpha-Beta  (AgenteJugadorOthello)
+#   2. Algoritmo Genético         (AgenteGenetico / AlgoritmoGenetico)
 #
-# USO: python cliente_ia.py [host] [puerto] [profundidad]
-# Ejemplo: python cliente_ia.py localhost 5555 4
+# USO DIRECTO:
+#   python cliente_ia.py              → menú interactivo
+#   python cliente_ia.py <host> <puerto> <método> [opciones]
+#     método 1 (minimax):   python cliente_ia.py localhost 5555 1 --depth 4
+#     método 2 (genético):  python cliente_ia.py localhost 5555 2 --generaciones 20 --poblacion 16
 
 import sys
 import time
 import numpy as np
 
-# ---- Importar la base de red ----
 from cliente_base import ClienteBase
+from AgenteIA.AgenteJugadorOthello import AgenteJugadorOthello
+from AgenteIA.AgenteGenetico import (AgenteGenetico, AlgoritmoGenetico,
+                             cromosoma_base, get_movidas, aplicar_movida,
+                             ElEstado)
 
-# =========================================================
-#  LÓGICA DEL JUEGO (independiente del servidor)
-# =========================================================
-BOARD_SIZE = 8
-DIRECTIONS = [(-1, -1), (-1, 0), (-1, 1),
-              (0,  -1),           (0,  1),
-              (1,  -1), (1,  0), (1,  1)]
-
-
-def _is_valid_move(board, player, row, col):
-    """Devuelve True si (row,col) es un movimiento legal para `player`."""
-    if board[row, col] != 0:
-        return False
-    opponent = 3 - player
-    for dr, dc in DIRECTIONS:
-        r, c = row + dr, col + dc
-        found_opponent = False
-        while 0 <= r < BOARD_SIZE and 0 <= c < BOARD_SIZE and board[r, c] == opponent:
-            found_opponent = True
-            r += dr
-            c += dc
-        if found_opponent and 0 <= r < BOARD_SIZE and 0 <= c < BOARD_SIZE and board[r, c] == player:
-            return True
-    return False
-
-
-def get_valid_moves(board, player):
-    """Devuelve lista de (row, col) válidos para `player`."""
-    return [(r, c)
-            for r in range(BOARD_SIZE)
-            for c in range(BOARD_SIZE)
-            if _is_valid_move(board, player, r, c)]
-
-
-def apply_move(board, player, row, col):
-    """Devuelve un nuevo tablero tras aplicar el movimiento."""
-    new_board = board.copy()
-    new_board[row, col] = player
-    opponent = 3 - player
-    for dr, dc in DIRECTIONS:
-        r, c = row + dr, col + dc
-        to_flip = []
-        while 0 <= r < BOARD_SIZE and 0 <= c < BOARD_SIZE and new_board[r, c] == opponent:
-            to_flip.append((r, c))
-            r += dr
-            c += dc
-        if to_flip and 0 <= r < BOARD_SIZE and 0 <= c < BOARD_SIZE and new_board[r, c] == player:
-            for fr, fc in to_flip:
-                new_board[fr, fc] = player
-    return new_board
+METODO_MINIMAX  = 1
+METODO_GENETICO = 2
 
 
 # =========================================================
-#  HEURÍSTICA
-# =========================================================
-
-# Tabla de pesos posicionales clásica para Othello 8×8
-# Esquinas = máximo valor; casillas adyacentes a esquinas = penalización
-POSITION_WEIGHTS = np.array([
-    [100, -20,  10,   5,   5,  10, -20, 100],
-    [-20, -40,  -5,  -5,  -5,  -5, -40, -20],
-    [ 10,  -5,   3,   2,   2,   3,  -5,  10],
-    [  5,  -5,   2,   1,   1,   2,  -5,   5],
-    [  5,  -5,   2,   1,   1,   2,  -5,   5],
-    [ 10,  -5,   3,   2,   2,   3,  -5,  10],
-    [-20, -40,  -5,  -5,  -5,  -5, -40, -20],
-    [100, -20,  10,   5,   5,  10, -20, 100],
-], dtype=float)
-
-CORNERS = [(0, 0), (0, 7), (7, 0), (7, 7)]
-
-
-def compute_heuristic(board, color):
-    """
-    Heurística combinada con cuatro factores ponderados:
-      1. Diferencia de piezas (peso bajo al inicio, alto al final)
-      2. Movilidad  — diferencia en nº de movimientos disponibles
-      3. Esquinas capturadas
-      4. Valor posicional ponderado por POSITION_WEIGHTS
-    """
-    opponent = 3 - color
-
-    my_tiles      = int(np.sum(board == color))
-    opp_tiles     = int(np.sum(board == opponent))
-    total_tiles   = my_tiles + opp_tiles
-
-    # --- 1. Diferencia de piezas ---
-    # Al principio importa poco; al final (>48 piezas) importa mucho
-    piece_diff = my_tiles - opp_tiles
-    piece_weight = 5 if total_tiles < 48 else 20
-
-    # --- 2. Movilidad ---
-    my_moves  = len(get_valid_moves(board, color))
-    opp_moves = len(get_valid_moves(board, opponent))
-    if my_moves + opp_moves > 0:
-        mobility = 100 * (my_moves - opp_moves) / (my_moves + opp_moves)
-    else:
-        mobility = 0
-
-    # --- 3. Esquinas ---
-    my_corners  = sum(1 for r, c in CORNERS if board[r, c] == color)
-    opp_corners = sum(1 for r, c in CORNERS if board[r, c] == opponent)
-    if my_corners + opp_corners > 0:
-        corner_score = 100 * (my_corners - opp_corners) / (my_corners + opp_corners)
-    else:
-        corner_score = 0
-
-    # --- 4. Valor posicional ---
-    pos_score = float(np.sum(POSITION_WEIGHTS * (board == color)) -
-                      np.sum(POSITION_WEIGHTS * (board == opponent)))
-
-    return (piece_weight * piece_diff
-            + 5  * mobility
-            + 30 * corner_score
-            + 1  * pos_score)
-
-
-def compute_utility(board, color):
-    """Utilidad terminal: simple diferencia de piezas."""
-    my_tiles  = int(np.sum(board == color))
-    opp_tiles = int(np.sum(board == (3 - color)))
-    return my_tiles - opp_tiles
-
-
-# =========================================================
-#  MINIMAX CON PODA ALPHA-BETA + CACHÉ
-# =========================================================
-_cache = {}
-
-
-def _board_key(board):
-    return board.tobytes()
-
-
-def _alphabeta(board, color, maximizing_player, alpha, beta, depth, root_color):
-    """
-    Nodo genérico de alpha-beta.
-    `maximizing_player` indica si este nivel maximiza (True) o minimiza (False).
-    `root_color` es el color del agente raíz (siempre el mismo durante toda la búsqueda).
-    """
-    key = (_board_key(board), color, maximizing_player, depth)
-    if key in _cache:
-        return _cache[key]
-
-    current_moves = get_valid_moves(board, color)
-
-    # Estado terminal o límite de profundidad
-    if depth == 0 or not current_moves:
-        if not current_moves:
-            # Comprobar si el oponente tampoco tiene movimientos → juego terminado
-            opp_moves = get_valid_moves(board, 3 - color)
-            if not opp_moves:
-                val = compute_utility(board, root_color)
-            else:
-                # El jugador actual pasa turno → recursión con turno invertido
-                val = _alphabeta(board, 3 - color,
-                                 not maximizing_player,
-                                 alpha, beta, depth - 1, root_color)
-        else:
-            val = compute_heuristic(board, root_color)
-        _cache[key] = val
-        return val
-
-    if maximizing_player:
-        val = -float('inf')
-        for r, c in current_moves:
-            new_board = apply_move(board, color, r, c)
-            val = max(val, _alphabeta(new_board, 3 - color,
-                                      False, alpha, beta, depth - 1, root_color))
-            alpha = max(alpha, val)
-            if beta <= alpha:
-                break  # poda beta
-    else:
-        val = float('inf')
-        for r, c in current_moves:
-            new_board = apply_move(board, color, r, c)
-            val = min(val, _alphabeta(new_board, 3 - color,
-                                      True, alpha, beta, depth - 1, root_color))
-            beta = min(beta, val)
-            if beta <= alpha:
-                break  # poda alpha
-
-    _cache[key] = val
-    return val
-
-
-def select_best_move(board, color, depth=4):
-    """
-    Devuelve la mejor jugada (row, col) para `color` usando
-    Minimax con poda Alpha-Beta hasta `depth` niveles.
-    """
-    _cache.clear()   # limpiar caché por partida (opcional; actívalo para más velocidad)
-
-    moves = get_valid_moves(board, color)
-    if not moves:
-        return None
-
-    best_move  = moves[0]
-    best_score = -float('inf')
-    alpha      = -float('inf')
-    beta       =  float('inf')
-
-    for r, c in moves:
-        new_board = apply_move(board, color, r, c)
-        score = _alphabeta(new_board, 3 - color,
-                           False, alpha, beta, depth - 1, color)
-        if score > best_score:
-            best_score = score
-            best_move  = (r, c)
-        alpha = max(alpha, best_score)
-
-    return best_move
-
-
-# =========================================================
-#  CLIENTE IA  (hereda la capa de red de ClienteBase)
+#  CLASE PRINCIPAL
 # =========================================================
 
 class ClienteIA(ClienteBase):
     """
-    Cliente que juega automáticamente usando Minimax + Alpha-Beta.
-    Se conecta y actúa exactamente igual que ClienteHumano,
-    pero en lugar de esperar clics del usuario, calcula el mejor movimiento.
+    Cliente que juega automáticamente.
+    El motor de decisión se elige en el constructor mediante `metodo`:
+      METODO_MINIMAX  (1) → AgenteJugadorOthello  (Minimax + Alpha-Beta)
+      METODO_GENETICO (2) → AgenteGenetico entrenado con AlgoritmoGenetico
     """
 
-    def __init__(self, host='localhost', port=5555, depth=4):
+    def __init__(self, host='localhost', port=5555,
+                 metodo=METODO_MINIMAX,
+                 depth=4,
+                 cromosoma=None):
         super().__init__(host, port)
-        self.depth = depth
-        self.on_message_received = self._on_message   # registrar callback
+        self.metodo = metodo
+
+        if metodo == METODO_MINIMAX:
+            self.motor = AgenteJugadorOthello(depth=depth)
+            self._desc = f"Minimax α-β (profundidad={depth})"
+
+        elif metodo == METODO_GENETICO:
+            # Si ya tenemos un cromosoma entrenado lo usamos,
+            # si no usamos el cromosoma base experto directamente.
+            cromo = cromosoma if cromosoma is not None else cromosoma_base()
+            self.motor = AgenteGenetico(cromosoma=cromo, altura=depth)
+            self._desc = f"Algoritmo Genético (altura={depth})"
+
+        else:
+            raise ValueError(f"Método desconocido: {metodo}. Use 1=Minimax o 2=Genético.")
+
+        self.on_message_received = self._on_message
+
+    # ------------------------------------------------------------------
+    # Callbacks de red
+    # ------------------------------------------------------------------
 
     def _on_message(self, message):
-        """Se ejecuta cada vez que llega un mensaje del servidor."""
         msg_type = message.get('type')
-
         if msg_type in ('game_start', 'game_update'):
             self._try_play()
 
     def _try_play(self):
-        """Si es nuestro turno, calcula y envía el mejor movimiento."""
+        """Calcula y envía el mejor movimiento cuando es nuestro turno."""
         if not self.game_state:
             return
         if self.game_state.get('game_over'):
             return
         if self.game_state.get('current_player') != self.player_color:
-            return   # no es nuestro turno
+            return
 
         board = np.array(self.game_state['board'], dtype=int)
 
-        print(f"🤖 IA pensando (profundidad={self.depth}, color={self.player_color})…")
-        t0 = time.time()
-        move = select_best_move(board, self.player_color, self.depth)
+        print(f"🤖 [{self._desc}] pensando… (color={'Negro' if self.player_color == 1 else 'Blanco'})")
+        t0   = time.time()
+        move = self._decidir(board)
         elapsed = time.time() - t0
 
         if move:
-            print(f"🤖 IA elige {move} en {elapsed:.2f}s")
+            print(f"   ↳ elige {move} en {elapsed:.2f}s")
             self.send_move(move[0], move[1])
         else:
-            print("🤖 IA no tiene movimientos disponibles.")
+            print("   ↳ sin movimientos disponibles.")
+
+    def _decidir(self, board):
+        """Delega la decisión al motor correspondiente."""
+        if self.metodo == METODO_MINIMAX:
+            return self.motor.select_best_move(board, self.player_color)
+
+        elif self.metodo == METODO_GENETICO:
+            # Sincronizar el color del agente con el asignado por el servidor
+            self.motor.color = self.player_color
+            movidas = get_movidas(board, self.player_color)
+            if not movidas:
+                return None
+            # Construir ElEstado y dejar que el agente decida
+            estado = ElEstado(
+                jugador      = self.player_color,
+                get_utilidad = 0,
+                tablero      = board,
+                movidas      = movidas
+            )
+            self.motor.estado = estado
+            self.motor.programa()
+            return self.motor.get_acciones()
+
+    # ------------------------------------------------------------------
+    # Bucle principal
+    # ------------------------------------------------------------------
 
     def run(self):
-        """Conectar y esperar mensajes (bloqueante)."""
         if not self.connect():
             print("❌ No se pudo conectar al servidor.")
             return
 
-        print(f"🤖 IA conectada | color={self.player_color} | profundidad={self.depth}")
+        color_str = 'Negro' if self.player_color == 1 else 'Blanco'
+        print(f"✅ Conectado | Jugador: {color_str} | Motor: {self._desc}")
         try:
             while self.connected:
-                time.sleep(0.1)   # el hilo receptor maneja todo
+                time.sleep(0.1)
         except KeyboardInterrupt:
             pass
         finally:
@@ -288,14 +133,123 @@ class ClienteIA(ClienteBase):
 
 
 # =========================================================
+#  MENÚ INTERACTIVO
+# =========================================================
+
+def _pedir_int(prompt, minimo, maximo, defecto):
+    """Lee un entero del usuario con valor por defecto."""
+    while True:
+        raw = input(f"{prompt} [{defecto}]: ").strip()
+        if raw == "":
+            return defecto
+        if raw.isdigit() and minimo <= int(raw) <= maximo:
+            return int(raw)
+        print(f"   ⚠  Ingresa un número entre {minimo} y {maximo}.")
+
+
+def menu_interactivo():
+    print("\n" + "═" * 50)
+    print("   🎮  CLIENTE IA — Othello")
+    print("═" * 50)
+
+    # Conexión
+    host = input("🌐 Host del servidor [localhost]: ").strip() or "localhost"
+    port = _pedir_int("🔌 Puerto", 1024, 65535, 5555)
+
+    print("\n┌─────────────────────────────────┐")
+    print("│  Método de decisión             │")
+    print("│  1 → Minimax + Alpha-Beta       │")
+    print("│  2 → Algoritmo Genético         │")
+    print("└─────────────────────────────────┘")
+    metodo = _pedir_int("   Elige método", 1, 2, 1)
+
+    cromosoma = None
+
+    if metodo == METODO_MINIMAX:
+        depth = _pedir_int("🔍 Profundidad de búsqueda (1-8)", 1, 8, 4)
+        ia = ClienteIA(host, port, metodo=METODO_MINIMAX, depth=depth)
+
+    else:  # METODO_GENETICO
+        print("\n┌─────────────────────────────────────────┐")
+        print("│  Configuración del Algoritmo Genético   │")
+        print("└─────────────────────────────────────────┘")
+        entrenar = input("   ¿Entrenar nueva población? (s/n) [n]: ").strip().lower()
+
+        if entrenar == 's':
+            tam_pob  = _pedir_int("   Tamaño de población (4-50)", 4, 50, 20)
+            generac  = _pedir_int("   Número de generaciones (1-100)", 1, 100, 15)
+            partidas = _pedir_int("   Partidas por evaluación (2-10)", 2, 10, 4)
+            depth    = _pedir_int("   Profundidad del agente (1-5)", 1, 5, 3)
+
+            print(f"\n🧬 Iniciando entrenamiento genético…")
+            print(f"   Población={tam_pob} | Generaciones={generac} | "
+                  f"Partidas/eval={partidas} | Profundidad={depth}\n")
+
+            ga = AlgoritmoGenetico(
+                tam_poblacion  = tam_pob,
+                generaciones   = generac,
+                tasa_mutacion  = 0.15,
+                sigma_mutacion = 0.2,
+                k_puntos       = 2,
+                altura_busqueda= depth,
+                elitismo       = 2,
+                partidas_eval  = partidas,
+                verbose        = True
+            )
+            cromosoma = ga.evolucionar()
+            print("\n✅ Entrenamiento finalizado.")
+
+        else:
+            print("   ℹ  Usando cromosoma heurístico base (sin entrenamiento).")
+            depth    = _pedir_int("   Profundidad del agente (1-5)", 1, 5, 3)
+            cromosoma = None  # ClienteIA usará cromosoma_base()
+
+        ia = ClienteIA(host, port, metodo=METODO_GENETICO,
+                       depth=depth, cromosoma=cromosoma)
+
+    print()
+    ia.run()
+
+
+# =========================================================
 #  PUNTO DE ENTRADA
 # =========================================================
 
 if __name__ == "__main__":
-    host  = sys.argv[1] if len(sys.argv) > 1 else 'localhost'
-    port  = int(sys.argv[2]) if len(sys.argv) > 2 else 5555
-    depth = int(sys.argv[3]) if len(sys.argv) > 3 else 4
+    # ── Modo con argumentos ──────────────────────────────
+    # python cliente_ia.py <host> <puerto> <método> [--depth N]
+    #                                                [--generaciones N]
+    #                                                [--poblacion N]
+    if len(sys.argv) >= 4:
+        host   = sys.argv[1]
+        port   = int(sys.argv[2])
+        metodo = int(sys.argv[3])
 
-    print(f"Iniciando IA Othello → {host}:{port} | profundidad={depth}")
-    ia = ClienteIA(host, port, depth)
-    ia.run()
+        # Parseo manual de flags opcionales
+        args = sys.argv[4:]
+        depth       = 4
+        generaciones = 15
+        poblacion   = 20
+
+        for i, arg in enumerate(args):
+            if arg == "--depth"        and i + 1 < len(args): depth        = int(args[i+1])
+            if arg == "--generaciones" and i + 1 < len(args): generaciones = int(args[i+1])
+            if arg == "--poblacion"    and i + 1 < len(args): poblacion    = int(args[i+1])
+
+        cromosoma = None
+        if metodo == METODO_GENETICO:
+            print(f"🧬 Entrenando GA (gen={generaciones}, pop={poblacion})…")
+            ga = AlgoritmoGenetico(
+                tam_poblacion  = poblacion,
+                generaciones   = generaciones,
+                altura_busqueda= depth,
+                verbose        = True
+            )
+            cromosoma = ga.evolucionar()
+
+        ia = ClienteIA(host, port, metodo=metodo, depth=depth, cromosoma=cromosoma)
+        ia.run()
+
+    # ── Modo interactivo (sin argumentos) ────────────────
+    else:
+        menu_interactivo()

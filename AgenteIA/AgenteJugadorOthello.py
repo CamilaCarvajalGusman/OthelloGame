@@ -7,6 +7,8 @@
 import time
 import numpy as np
 
+from AgenteIA.AgenteJugador import AgenteJugador
+
 # =========================================================
 #  CONSTANTES
 # =========================================================
@@ -136,13 +138,13 @@ def compute_utility(board, color):
 #  MINIMAX CON PODA ALPHA-BETA + CACHÉ
 # =========================================================
 
-class AgenteJugadorOthello:
+class AgenteJugadorOthello(AgenteJugador):
     """
     Agente que decide el mejor movimiento en Othello
     usando Minimax con poda Alpha-Beta y caché por búsqueda.
     """
 
-    def __init__(self, depth=4):
+    def __init__(self, depth=6):
         self.depth = depth
         self._cache = {}
 

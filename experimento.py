@@ -347,17 +347,16 @@ def tabla_decision(resultados):
 # ============================================================
 
 COLORES = {
-    'Aleatorio'   : '#888888',
-    'Minimax α-β' : '#2196F3',
-    'Genético AG' : '#4CAF50',
+    'Aleatorio'   : '#888888',  
+    'Minimax α-β' : '#2196F3',   
+    'Genético AG' : '#4CAF50',   
 }
 
 def _color(nombre):
     for k, v in COLORES.items():
-        if k in nombre:
+        if k in nombre:          
             return v
-    return '#FF9800'
-
+    return '#FF9800'             
 
 def graficar(resultados_A, resultados_B, resultados_C,
              hist_fitness, ruta="graficos_experimento.png"):
